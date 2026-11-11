@@ -6,8 +6,8 @@
 - **Working directory:** `D:\\adtech-analytics-pipeline`
 - **Default branch:** `main`
 - **Approach:** Build incrementally. Create folders and files only when a milestone needs them; verify each milestone before proceeding.
-- **Last updated:** 2026-11-05
-- **Current progress:** Phase 1 — Project Foundation; PostgreSQL is running, project schemas and the first two source tables are created and seeded.
+- **Last updated:** 2026-11-11
+- **Current progress:** Phase 1 — Project Foundation; PostgreSQL is running. Five source tables have been created; clients, platforms, campaigns, and ads have verified seed data. Audience seed data is pending.
 
 ---
 
@@ -35,7 +35,10 @@ Do not mark a step complete until its verification succeeds.
 | 1.5 | Connect to PostgreSQL and verify database | Complete |
 | 1.6 | Create project schemas | Complete |
 | 1.7 | Create source business tables (`clients`, `platforms`) | Complete |
-| 1.8 | Create remaining source tables | Not started |
+| 1.8.1 | Create and seed `source.campaigns` | Complete |
+| 1.8.2 | Create and seed `source.ads` | Complete |
+| 1.8.3 | Create `source.audiences` | Table created; seed pending |
+| 1.8.4 | Create performance and budget source tables | Not started |
 | 1.9 | Create operational metadata tables | Not started |
 | 1.10 | Verify database structure | Not started |
 
@@ -430,6 +433,151 @@ SELECT * FROM source.platforms;
 
 **Modeling note:** YouTube is represented as its own reporting platform/channel in this portfolio model, although it belongs to Google's ecosystem. In a real cross-platform reporting implementation, clarify source/account ownership and attribution to avoid double-counting Google/YouTube performance.
 
+## Step 1.8.1 — Create and seed `source.campaigns`
+
+**Completion date:** 2026-11-11
+
+**Purpose:** Store campaign-level business information and connect each campaign to an existing client and reporting platform.
+
+### DDL
+
+```sql
+CREATE TABLE source.campaigns (
+    campaign_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    client_id BIGINT NOT NULL,
+    platform_id BIGINT NOT NULL,
+    campaign_name VARCHAR(200) NOT NULL,
+    campaign_objective VARCHAR(100),
+    campaign_status VARCHAR(30) NOT NULL DEFAULT 'Draft',
+    start_date DATE NOT NULL,
+    end_date DATE,
+    total_budget NUMERIC(14, 2) NOT NULL,
+    currency_code CHAR(3) NOT NULL DEFAULT 'INR',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_campaign_client
+        FOREIGN KEY (client_id) REFERENCES source.clients(client_id),
+    CONSTRAINT fk_campaign_platform
+        FOREIGN KEY (platform_id) REFERENCES source.platforms(platform_id),
+    CONSTRAINT chk_campaign_budget CHECK (total_budget >= 0),
+    CONSTRAINT chk_campaign_dates
+        CHECK (end_date IS NULL OR end_date >= start_date)
+);
+```
+
+### Design notes
+
+- The foreign keys enforce that each campaign references an existing client and platform.
+- `NUMERIC(14,2)` stores currency amounts without floating-point rounding behavior.
+- `end_date` is nullable to support campaigns without a planned end date.
+- Check constraints reject negative budgets and end dates earlier than start dates.
+- PostgreSQL also reports internally generated `NOT NULL` constraints in `information_schema.table_constraints`; these are expected.
+
+### Seed data
+
+```sql
+INSERT INTO source.campaigns (
+    client_id, platform_id, campaign_name, campaign_objective,
+    campaign_status, start_date, end_date, total_budget, currency_code
+)
+VALUES
+    (1, 1, 'FreshMart Diwali Sale', 'Sales', 'Active',
+     '2026-10-01', '2026-11-15', 250000.00, 'INR'),
+    (1, 2, 'FreshMart Search Campaign', 'Traffic', 'Active',
+     '2026-10-05', '2026-12-31', 150000.00, 'INR'),
+    (2, 2, 'TechNova Lead Generation', 'Lead Generation', 'Active',
+     '2026-10-10', '2026-12-10', 300000.00, 'INR'),
+    (2, 3, 'TechNova Product Launch Video', 'Awareness', 'Draft',
+     '2026-11-01', NULL, 200000.00, 'INR');
+```
+
+### Verification
+
+The user verified the campaign rows and a JOIN across campaigns, clients, and platforms. Four campaigns were returned with the expected relationships:
+- FreshMart Diwali Sale — FreshMart India — Meta
+- FreshMart Search Campaign — FreshMart India — Google
+- TechNova Lead Generation — TechNova Solutions — Google
+- TechNova Product Launch Video — TechNova Solutions — YouTube
+
+## Step 1.8.2 — Create and seed `source.ads`
+
+**Completion date:** 2026-11-11
+
+**Purpose:** Store individual advertisements and associate each ad with its parent campaign. One campaign can have multiple ads.
+
+### DDL
+
+```sql
+CREATE TABLE source.ads (
+    ad_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    campaign_id BIGINT NOT NULL,
+    ad_name VARCHAR(200) NOT NULL,
+    creative_type VARCHAR(30) NOT NULL,
+    placement VARCHAR(100),
+    ad_status VARCHAR(30) NOT NULL DEFAULT 'Active',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_ad_campaign
+        FOREIGN KEY (campaign_id) REFERENCES source.campaigns(campaign_id),
+    CONSTRAINT chk_ad_creative_type
+        CHECK (creative_type IN ('Image', 'Video', 'Carousel'))
+);
+```
+
+### Seed data
+
+```sql
+INSERT INTO source.ads (
+    campaign_id, ad_name, creative_type, placement, ad_status
+)
+VALUES
+    (1, 'Diwali Sale - Festive Banner', 'Image', 'Instagram Feed', 'Active'),
+    (1, 'Diwali Sale - Product Video', 'Video', 'Facebook Reels', 'Active'),
+    (2, 'FreshMart Grocery Search Ad', 'Image', 'Google Search', 'Active'),
+    (2, 'FreshMart Weekly Offers', 'Carousel', 'Google Display', 'Active'),
+    (3, 'TechNova Lead Form Ad', 'Image', 'Google Search', 'Active'),
+    (3, 'TechNova Business Solutions Video', 'Video', 'YouTube In-stream', 'Active'),
+    (4, 'TechNova Product Launch Trailer', 'Video', 'YouTube Shorts', 'Active'),
+    (4, 'TechNova Product Features', 'Carousel', 'YouTube Feed', 'Draft');
+```
+
+### Verification
+
+The user verified all 8 ads and a JOIN traversing `ads → campaigns → clients → platforms`. All eight rows matched their expected campaign, client, and platform.
+
+**Modeling note:** Ad placement and campaign reporting platform are separate attributes. For example, an ad can have a YouTube placement while belonging to a campaign modeled under Google. Keep the reporting/source ownership semantics explicit when interpreting cross-platform results.
+
+## Step 1.8.3 — Create `source.audiences`
+
+**Completion date:** 2026-11-11
+
+**Purpose:** Define synthetic audience segments for later aggregate performance analysis. These are segment-level descriptors, not individual-level personal records.
+
+### DDL
+
+```sql
+CREATE TABLE source.audiences (
+    audience_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    audience_name VARCHAR(150) NOT NULL,
+    age_group VARCHAR(20),
+    gender VARCHAR(20),
+    location VARCHAR(100),
+    interest_category VARCHAR(100),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+**Verification:** The user confirmed that the table structure was created correctly. Audience seed records have not yet been confirmed or inserted.
+
+### PostgreSQL pager tip
+
+When query output opens in a pager (for example, a screen ending with `(press RETURN)` and showing `~` lines), press Enter if prompted and then `q` to return to the `psql` prompt. To prevent the pager from opening in the current session, run:
+
+```text
+\\pset pager off
+```
+
 # Useful commands reference
 
 Run these in Windows PowerShell from the repository root unless noted otherwise.
@@ -455,22 +603,19 @@ Run these in Windows PowerShell from the repository root unless noted otherwise.
 
 # Next planned milestone
 
-## Step 1.7 — Create source business tables
+## Next planned milestone
 
-We will create the source tables incrementally, starting with the business entities and their relationships:
+### Complete audience seed data
 
-1. `source.clients`
-2. `source.platforms`
-3. `source.campaigns`
-4. `source.ads`
-5. `source.audiences`
-6. `source.ad_daily_performance`
-7. `source.ad_audience_performance`
-8. `source.campaign_daily_budget`
+Insert and verify synthetic records in `source.audiences` before proceeding.
 
-For each table, document its purpose, grain, columns, data types, primary key, foreign keys, uniqueness rules, and verification queries before moving to the next table.
+### Remaining source tables
 
-After the source tables, we will create the operational metadata tables in `ops`.
+1. `source.ad_daily_performance`
+2. `source.ad_audience_performance`
+3. `source.campaign_daily_budget`
+
+For each table, document its grain, columns, data types, keys, constraints, and verification queries. After the source tables, create the operational metadata tables in `ops`.
 
 ---
 
@@ -480,3 +625,4 @@ After the source tables, we will create the operational metadata tables in `ops`
 |---|---|
 | 2026-10-31 | Created the implementation runbook and documented verified environment, Git, Docker Compose, PostgreSQL, and schema setup steps. |
 | 2026-11-05 | Documented and verified the first two source tables and seed records (`source.clients`, `source.platforms`). |
+| 2026-11-11 | Documented campaign and ad tables, seed records, relationship JOIN verification, audience table creation, and PostgreSQL pager tip. |
