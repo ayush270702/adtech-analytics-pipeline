@@ -626,3 +626,104 @@ For each table, document its grain, columns, data types, keys, constraints, and 
 | 2026-10-31 | Created the implementation runbook and documented verified environment, Git, Docker Compose, PostgreSQL, and schema setup steps. |
 | 2026-11-05 | Documented and verified the first two source tables and seed records (`source.clients`, `source.platforms`). |
 | 2026-11-11 | Documented campaign and ad tables, seed records, relationship JOIN verification, audience table creation, and PostgreSQL pager tip. |
+
+
+---
+
+# Phase 1 continuation — verified source database implementation
+
+**Documentation update date:** 2026-12-05  
+**Working method:** Milestones are recorded as they are completed. Documentation changes are grouped and pushed when explicitly requested; do not create a commit after every small milestone.
+
+## Step 1.8.3 — Seed audience reference data
+
+The six synthetic audience segments used in the project are:
+
+| Audience | Age group | Location | Interest |
+|---|---|---|---|
+| Young Urban Professionals | 25-34 | Maharashtra | Technology |
+| College Students | 18-24 | India | Education |
+| Fitness Enthusiasts | 25-34 | India | Fitness |
+| Family Grocery Shoppers | 35-44 | Maharashtra | Groceries |
+| Business Decision Makers | 35-44 | India | Business |
+| Premium Lifestyle Buyers | 25-44 | India | Luxury |
+
+The user confirmed the audience seed step as complete. Audience IDs are referenced by the later audience-performance fact table.
+
+## Step 1.8.4 — Create and verify `source.ad_daily_performance`
+
+**Grain:** One row per ad per reporting date.  
+**Natural uniqueness rule:** `UNIQUE(ad_id, report_date)`.
+
+The table stores impressions, clicks, spend, conversions, platform-attributed revenue, video views, source update time, and database audit timestamps. It has a foreign key to `source.ads`, a primary key, a unique ad/date constraint, and a non-negative metric check.
+
+### Verification performed
+
+The user queried `information_schema.table_constraints` and confirmed:
+- `ad_daily_performance_pkey` — PRIMARY KEY
+- `fk_performance_ad` — FOREIGN KEY
+- `uq_ad_performance_date` — UNIQUE
+- `chk_performance_metrics_nonnegative` — CHECK
+
+PostgreSQL also returned internal `_not_null` check entries. These are expected catalog representations of NOT NULL constraints.
+
+### Seed and row-count verification
+
+Sixteen records were inserted: eight ads across 2026-11-09 and 2026-11-10. The user inspected the records and confirmed the expected 16-row result.
+
+### Idempotency/uniqueness test
+
+A second row for `(ad_id=1, report_date='2026-11-09')` was intentionally attempted inside a transaction. PostgreSQL rejected it with:
+
+```text
+ERROR: duplicate key value violates unique constraint "uq_ad_performance_date"
+DETAIL: Key (ad_id, report_date)=(1, 2026-11-09) already exists.
+```
+
+The user then rolled back and confirmed that the original count remained 16. This proves the unique constraint rejects duplicate ad/date rows. In the ingestion implementation, use an explicit upsert policy for legitimate source updates rather than blindly inserting duplicates.
+
+## Step 1.8.5 — Create `source.ad_audience_performance`
+
+**Grain:** One row per ad + audience segment + reporting date.  
+**Natural uniqueness rule:** `UNIQUE(ad_id, audience_id, report_date)`.
+
+DDL was provided to the user, but creation and constraint verification have not yet been confirmed. Do not mark this table complete until the user verifies it or applies the repository migration.
+
+## Step 1.8.6 — Campaign daily budget
+
+Planned grain: one row per campaign per reporting date, uniquely identified by `(campaign_id, report_date)`. The table stores allocated budget and actual spend as non-negative NUMERIC values.
+
+## Step 1.9 — Operational metadata
+
+The repository migration defines:
+- `ops.ingestion_batches`: one record per extraction batch, including status and record count.
+- `ops.ingestion_watermarks`: last successful watermark per source/entity.
+- `ops.pipeline_execution_logs`: pipeline execution status and counts.
+- `ops.data_quality_results`: aggregate check results.
+- `ops.rejected_records`: rejected source payload and reason.
+
+The SQL migration is a reproducible target schema. It is not evidence that the user's already-running local database has been migrated. Existing databases must apply the migration explicitly.
+
+## Implementation boundary and repository handoff
+
+A first repository implementation scaffold is being assembled on a feature branch. It contains PostgreSQL DDL/reference seeds, a read-only FastAPI source API, API-to-Bronze extraction, a PySpark Bronze-to-Silver starter, starter dbt models, a sample Airflow DAG, and tests. These components must be run and validated before they are described as fully operational. The runbook calls out which services are optional or require separate setup.
+
+**Important:** The existing manually created database is not automatically overwritten by GitHub repository changes. Apply migrations deliberately, back up valuable local data, and do not delete the Docker volume as a shortcut.
+
+## Updated progress tracker
+
+| Area | Status |
+|---|---|
+| Environment, Git, Docker, PostgreSQL connectivity | Verified complete |
+| Schemas, clients, platforms, campaigns, ads | Verified complete |
+| Audiences | Table and seed confirmed by user |
+| Ad daily performance | Table, 16 sample rows, uniqueness test confirmed |
+| Ad-audience performance | DDL supplied; user-side creation not yet verified |
+| Campaign daily budget | Planned / migration supplied in repository branch |
+| Ops metadata | Migration supplied in repository branch; local DB application not verified |
+| API, extraction, PySpark, dbt, Airflow | Starter code scaffold; runtime validation pending |
+| Metabase dashboards, anomaly detection, CI | Not yet implemented |
+
+## Documentation maintenance policy
+
+The implementation log is chronological and should distinguish between (a) work actually run and verified by the user, (b) code committed to the repository, and (c) planned or scaffolded work not yet executed. Keep these states separate. Batch documentation changes and push only when the user asks.

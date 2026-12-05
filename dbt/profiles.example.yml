@@ -1,0 +1,12 @@
+media_ads_analytics:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: localhost
+      user: ads_admin
+      password: change_me_locally
+      port: 5432
+      dbname: media_ads
+      schema: analytics
+      threads: 4
