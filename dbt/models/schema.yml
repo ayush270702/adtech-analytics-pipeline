@@ -1,0 +1,18 @@
+version: 2
+models:
+  - name: stg_ad_daily_performance
+    columns:
+      - name: performance_id
+        tests: [not_null, unique]
+      - name: ad_id
+        tests: [not_null]
+      - name: report_date
+        tests: [not_null]
+  - name: stg_ad_audience_performance
+    columns:
+      - name: audience_performance_id
+        tests: [not_null, unique]
+  - name: mart_daily_advertising_summary
+    columns:
+      - name: report_date
+        tests: [not_null, unique]

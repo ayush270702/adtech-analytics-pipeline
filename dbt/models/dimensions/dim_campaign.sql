@@ -1,0 +1,1 @@
+select campaign_id as campaign_key,campaign_id,client_id as client_key,platform_id as platform_key,campaign_name,campaign_objective,campaign_status,start_date,end_date,total_budget,currency_code,created_at,updated_at from source.campaigns

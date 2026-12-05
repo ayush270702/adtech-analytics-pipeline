@@ -1,0 +1,1 @@
+select campaign_id,report_date,allocated_budget,actual_spend,case when allocated_budget>0 then actual_spend/allocated_budget end budget_utilization,actual_spend-allocated_budget budget_variance from {{ ref('stg_campaign_daily_budget') }}

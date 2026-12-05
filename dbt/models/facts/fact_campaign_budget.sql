@@ -1,0 +1,1 @@
+select campaign_budget_id,campaign_id as campaign_key,report_date as date_key,allocated_budget,actual_spend from silver.campaign_daily_budget
